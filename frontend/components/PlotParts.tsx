@@ -7,6 +7,8 @@
 
 export const PLOT_MARGIN = { top: 14, right: 112, bottom: 2, left: 0 };
 export const Y_AXIS_WIDTH = 52;
+/** Recharts' own default, set explicitly: Fig. 1's draw-in cover is placed from it. */
+export const X_AXIS_HEIGHT = 30;
 export const AXIS_TICK = { fontSize: 12, fontFamily: "var(--font-spline-mono), ui-monospace, monospace", fill: "var(--ink-3)" };
 export const TOOLTIP_STYLE = {
   background: "var(--field)",

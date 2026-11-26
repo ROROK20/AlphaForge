@@ -6,11 +6,15 @@
 
 import type { EquityPoint, Trade } from "@/lib/types";
 
-/** A signed fraction as the words a person would use, rounded as it is displayed. */
-export function plainReturn(r: number): { verb: "made" | "lost" | "returned"; pct: string } {
-  const pct = `${Math.abs(r * 100).toFixed(2)}%`;
-  if (pct === "0.00%") return { verb: "returned", pct };
-  return { verb: r > 0 ? "made" : "lost", pct };
+/**
+ * A return as a headline figure: signed, to two places, rounded as it is
+ * displayed. A true minus sign (U+2212), and no sign on a return that rounds to
+ * zero, so a figure never reads "+0.00%" or "-0.00%".
+ */
+export function signedPct(r: number): string {
+  const pct = Math.abs(r * 100).toFixed(2);
+  if (pct === "0.00") return "0.00%";
+  return `${r > 0 ? "+" : "−"}${pct}%`;
 }
 
 /** Total return of the buy-and-hold curve: last benchmark value over starting capital. */
@@ -18,12 +22,15 @@ export function benchmarkReturn(last: EquityPoint, capital: number): number {
   return last.benchmark / capital - 1;
 }
 
-/** The gap between the two total returns, in percentage points, as a phrase. */
-export function gapPhrase(last: EquityPoint, capital: number): string {
-  const gap = (last.equity - last.benchmark) / capital;
-  const points = Math.abs(gap * 100).toFixed(2);
-  if (points === "0.00") return "level with buy and hold";
-  return `${points} percentage points ${gap > 0 ? "ahead of" : "behind"} buy and hold`;
+/**
+ * Where the strategy finished against buy and hold: the sign of the gap between
+ * the two total returns, rounded to 0.01 percentage points as Table 1 and Fig. 1
+ * print it, so the words never disagree with the "Gap at end" figure.
+ */
+export function finishAgainstHold(last: EquityPoint, capital: number): "ahead" | "behind" | "level" {
+  const points = ((last.equity - last.benchmark) / capital) * 100;
+  if (Math.abs(points).toFixed(2) === "0.00") return "level";
+  return points > 0 ? "ahead" : "behind";
 }
 
 export interface DrawdownMark {

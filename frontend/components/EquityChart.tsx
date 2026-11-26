@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Area, AreaChart, CartesianGrid, Customized, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { EquityPoint } from "@/lib/types";
 import { placeNote, spreadLabels, type DrawdownMark } from "@/lib/reading";
@@ -13,7 +14,9 @@ import {
   PLOT_MARGIN,
   type PlotState,
   Quadrille,
+  SQUARE,
   TOOLTIP_STYLE,
+  X_AXIS_HEIGHT,
   Y_AXIS_WIDTH,
 } from "@/components/PlotParts";
 
@@ -24,6 +27,8 @@ interface Props {
   /** The gap at the last bar, formatted by the page (the same string as Table 1). */
   gapLabel: string;
   emptyMessage: string;
+  /** Draw the curves in from the left, once: the page's first result only. */
+  reveal?: boolean;
 }
 
 const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
@@ -157,7 +162,44 @@ function EquityMarks({ data, mark, gapLabel, xAxisMap, yAxisMap, offset }: Marks
   );
 }
 
-export default function EquityChart({ data, mark, gapLabel, emptyMessage }: Props) {
+/**
+ * Fig. 1 drawing itself in, left to right, on composited layers only. Blank graph
+ * paper covers the plot and its right-hand labels. Its edge layer slides right while
+ * the paper inside slides left by the same amount, so the paper holds still and only
+ * the edge moves; a fixed outer frame clips both, so nothing widens the page. All of
+ * it is transforms: the curves underneath are painted once. The paper repeats
+ * Quadrille's pattern from the plot's own corner, square for square. Reduced motion
+ * hides the cover (globals.css), and the figure is simply there.
+ */
+function DrawIn() {
+  const [done, setDone] = useState(false);
+  if (done) return null;
+  return (
+    <div
+      aria-hidden="true"
+      className="draw-in"
+      // One pixel inside both axis lines, so they stand from the start.
+      style={{ left: Y_AXIS_WIDTH + PLOT_MARGIN.left + 1, bottom: X_AXIS_HEIGHT + PLOT_MARGIN.bottom + 1 }}
+    >
+      <div className="draw-in-edge" onAnimationEnd={(e) => e.target === e.currentTarget && setDone(true)}>
+        <div className="draw-in-paper">
+          <div className="absolute" style={{ left: -1, top: PLOT_MARGIN.top, right: PLOT_MARGIN.right, bottom: 0 }}>
+            <svg width="100%" height="100%" className="block">
+              <defs>
+                <pattern id="quadrille-draw-in" width={SQUARE} height={SQUARE} patternUnits="userSpaceOnUse">
+                  <path d={`M ${SQUARE} 0 H 0 V ${SQUARE}`} fill="none" stroke="var(--quad)" strokeWidth={1} />
+                </pattern>
+              </defs>
+              <rect width="100%" height="100%" fill="url(#quadrille-draw-in)" />
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function EquityChart({ data, mark, gapLabel, emptyMessage, reveal = false }: Props) {
   if (data.length === 0) return <EmptyPlot className="plot-equity" message={emptyMessage} />;
   const last = data[data.length - 1];
   const summary =
@@ -166,7 +208,7 @@ export default function EquityChart({ data, mark, gapLabel, emptyMessage }: Prop
     (mark ? ` Largest fall from a peak: ${pct(mark.depth)}, reaching its low on ${mark.trough.date}.` : "");
   const axis = moneyAxis(data.reduce((top, p) => Math.max(top, p.equity, p.benchmark), 0));
   return (
-    <div role="img" aria-label={summary} className="plot-equity">
+    <div role="img" aria-label={summary} className="plot-equity relative">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={PLOT_MARGIN}>
           <Customized component={<Quadrille id="quadrille-equity" />} />
@@ -182,6 +224,7 @@ export default function EquityChart({ data, mark, gapLabel, emptyMessage }: Prop
             tickFormatter={dateLabel(data)}
             interval="preserveStartEnd"
             minTickGap={24}
+            height={X_AXIS_HEIGHT}
           />
           <YAxis
             stroke="var(--rule-strong)"
@@ -219,6 +262,7 @@ export default function EquityChart({ data, mark, gapLabel, emptyMessage }: Prop
           <Customized component={<EquityMarks data={data} mark={mark} gapLabel={gapLabel} />} />
         </AreaChart>
       </ResponsiveContainer>
+      {reveal && <DrawIn />}
     </div>
   );
 }

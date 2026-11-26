@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useState, useEffect, type ReactNode } from "react";
+import { useMemo, useState, useEffect, type CSSProperties, type ReactNode } from "react";
 import type { BacktestParams, BacktestResult, Fill, Strategy } from "@/lib/types";
 import { API_URL, ApiRejected, loadRecordedSnapshot, runRealBacktest } from "@/lib/api";
 import { type DataMode, modeTitle, recordedBecause } from "@/lib/modes";
-import { benchmarkReturn, gapPhrase, maxDrawdownFromCurve, plainReturn } from "@/lib/reading";
+import { benchmarkReturn, finishAgainstHold, maxDrawdownFromCurve, signedPct } from "@/lib/reading";
 import Entry from "@/components/Entry";
 import StatsTable from "@/components/StatsTable";
 import EquityChart from "@/components/EquityChart";
@@ -17,23 +17,35 @@ interface ModeCopy {
   markClass: string;
   badgeClass: string;
   footer: (recordedOn?: string) => ReactNode;
-  /** The headline when there is no result to state, and any line under it. */
+  /** What the answer column says when there is no result to state, and any line under it. */
   noResult: string;
   noResultDetail?: string;
-  /** Room held for the headline, so a run swapping for the next one does not jump the page. */
+  /**
+   * Room held for the answer and for Fig. 1's source line, so a result arriving,
+   * or a run swapping for the next one, does not jump the page.
+   */
   heroSpace: string;
+  detailSpace: string;
   /** What each figure says over its blank paper. */
   figureEmpty: string;
   tradesEmpty: string;
 }
-
-const RESULT_HEIGHT = "min-h-[12rem] md:min-h-[8.25rem]";
 
 // A production build with no NEXT_PUBLIC_API_URL has no engine to call: the hosted
 // demo. Its visitors cannot start one, so the offline notices tell them how to run
 // the stack themselves instead of naming a command for a server they do not have,
 // and the badge's tooltip and the footer (lib/modes.ts) do not call it unreachable.
 const NO_ENGINE = API_URL === null;
+
+// Measured heights (default run) of the answer column and of Fig. 1's source line,
+// held while there is nothing to show yet, so a result arriving does not move the
+// chart or the caption. The answer column only needs it stacked: from 1180px it
+// shares a row with the question, which is taller. A recording's source line has
+// one more line (the "How this demo works" note) than a live run's, and the hosted
+// demo only ever shows recordings.
+const ANSWER_HEIGHT = "min-h-[7.5rem] md:min-h-[7.75rem] min-[1180px]:min-h-0";
+const DETAIL_LIVE = "min-h-[5.25rem] md:min-h-[2.625rem]";
+const DETAIL_RECORDED = "min-h-[8.125rem] md:min-h-[5.5rem] lg:min-h-[4.25rem]";
 
 // A TOTAL map over DataMode: adding a mode without its copy is a type error.
 // Each badge's tooltip is modeTitle() in lib/modes.ts, the same kind of map.
@@ -45,7 +57,8 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
     footer: () => "Connecting to the AlphaForge engine…",
     noResult: "Connecting to the AlphaForge engine.",
     noResultDetail: "No figures appear until the engine, or its recording of this exact configuration, answers.",
-    heroSpace: RESULT_HEIGHT,
+    heroSpace: ANSWER_HEIGHT,
+    detailSpace: NO_ENGINE ? DETAIL_RECORDED : DETAIL_LIVE,
     figureEmpty: "Waiting for the engine…",
     tradesEmpty: "Waiting for the engine…",
   },
@@ -55,7 +68,8 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
     badgeClass: "text-ink",
     footer: () => "Live results from the AlphaForge engine",
     noResult: "The engine returned no result.",
-    heroSpace: RESULT_HEIGHT,
+    heroSpace: ANSWER_HEIGHT,
+    detailSpace: DETAIL_LIVE,
     figureEmpty: "Nothing to plot.",
     tradesEmpty: "This run made no trades.",
   },
@@ -70,7 +84,8 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
       </>
     ),
     noResult: "The recording holds no result.",
-    heroSpace: RESULT_HEIGHT,
+    heroSpace: ANSWER_HEIGHT,
+    detailSpace: DETAIL_RECORDED,
     figureEmpty: "Nothing to plot.",
     tradesEmpty: "This run made no trades.",
   },
@@ -81,6 +96,7 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
     footer: () => "The engine rejected this request — no results",
     noResult: "The engine refused this request.",
     heroSpace: "",
+    detailSpace: "",
     figureEmpty: "No result to plot.",
     tradesEmpty: "No results — the engine rejected this request.",
   },
@@ -91,6 +107,7 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
     footer: () => "Engine offline — no results (nothing is simulated in the browser)",
     noResult: "No result for this configuration.",
     heroSpace: "",
+    detailSpace: "",
     figureEmpty: "No result to plot.",
     tradesEmpty: "No results — the engine API is offline and this configuration was not recorded.",
   },
@@ -117,18 +134,55 @@ const FILLS: { id: Fill; name: string; caption: string }[] = [
 ];
 
 const SOURCE_URL = "https://github.com/ROROK20/AlphaForge";
+// The same quiet credit, worded the same, on each of the author's demos.
+const AUTHOR_URL = "https://rohankhiani.vercel.app/work";
+
+// The settings every recording in public/engine-snapshot/ was made with, one
+// recording per strategy (scripts/record_engine_snapshot.py).
+const RECORDED = {
+  symbol: "AAPL",
+  startDate: "2020-01-01",
+  endDate: "2024-01-01",
+  capital: 100_000,
+  commission: 0.1,
+  fill: "close" as Fill,
+};
+
+// The answer to the page's question, from the gap as Table 1 rounds it. A TOTAL
+// map: each way a run can finish has its words, and a missing one is a type error.
+const ANSWER: Record<ReturnType<typeof finishAgainstHold>, ReactNode> = {
+  ahead: (
+    <>
+      Yes. It finished <span className="pen-mark">ahead of buy and hold</span>.
+    </>
+  ),
+  behind: (
+    <>
+      No. It finished <span className="pen-mark">behind buy and hold</span>.
+    </>
+  ),
+  level: (
+    <>
+      No. It finished <span className="pen-mark">level with buy and hold</span>.
+    </>
+  ),
+};
+
+/** An entrance delay (and rise) for the hero's `.rise` / `.fade-in` (globals.css). */
+const enter = (delay: number, rise?: number): CSSProperties =>
+  ({ "--delay": `${delay}ms`, ...(rise === undefined ? {} : { "--rise": `${rise}px` }) }) as CSSProperties;
 
 const cents = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function Home() {
-  const [symbol, setSymbol] = useState("AAPL");
+  const [symbol, setSymbol] = useState(RECORDED.symbol);
   const [strategy, setStrategy] = useState<Strategy>("sma_crossover");
-  const [startDate, setStartDate] = useState("2020-01-01");
-  const [endDate, setEndDate] = useState("2024-01-01");
-  const [capital, setCapital] = useState(100_000);
-  const [commission, setCommission] = useState(0.1);
-  const [fill, setFill] = useState<Fill>("close");
+  const [startDate, setStartDate] = useState(RECORDED.startDate);
+  const [endDate, setEndDate] = useState(RECORDED.endDate);
+  const [capital, setCapital] = useState(RECORDED.capital);
+  const [commission, setCommission] = useState(RECORDED.commission);
+  const [fill, setFill] = useState<Fill>(RECORDED.fill);
 
   // No result until the engine (or its recorded snapshot) answers. The
   // prerendered HTML is therefore the "Connecting…" state with empty metrics,
@@ -136,6 +190,9 @@ export default function Home() {
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [mode, setMode] = useState<DataMode>("loading");
   const [rejection, setRejection] = useState<string | null>(null);
+  // The first result the page shows gets the entrance: its figures settle in and
+  // Fig. 1 draws itself. Every later one follows a change to the form and just fades in.
+  const [firstShown, setFirstShown] = useState<BacktestResult | null>(null);
 
   useEffect(() => {
     const params: BacktestParams = {
@@ -158,6 +215,7 @@ export default function Home() {
       .then((real) => {
         if (cancelled) return;
         setResult(real);
+        setFirstShown((shown) => shown ?? real);
         setMode("live");
       })
       .catch(async (err: unknown) => {
@@ -173,6 +231,7 @@ export default function Home() {
         const recorded = await loadRecordedSnapshot(params);
         if (cancelled) return;
         setResult(recorded);
+        if (recorded) setFirstShown((shown) => shown ?? recorded);
         setMode(recorded ? "recorded" : "offline");
       });
 
@@ -196,11 +255,20 @@ export default function Home() {
   const strategyInfo = STRATEGIES.find((s) => s.id === strategy);
   const fillInfo = FILLS.find((f) => f.id === fill);
   const gapLabel = last && result ? fmtPts((last.equity - last.benchmark) / result.params.initialCapital) : "—";
+  const intro = result !== null && result === firstShown;
 
-  // The headline, from the same response the figures below plot. Figures come
-  // from `result.params`, the request that produced them, not the live form.
-  const held = last && result ? plainReturn(benchmarkReturn(last, result.params.initialCapital)) : null;
-  const made = m ? plainReturn(m.totalReturn) : null;
+  // The answer, from the same response the figures below plot. Figures come from
+  // `result.params`, the request that produced them, not the live form.
+  const answer =
+    m && last && result
+      ? {
+          params: result.params,
+          strategyName: STRATEGIES.find((s) => s.id === result.params.strategy)?.name,
+          made: signedPct(m.totalReturn),
+          held: signedPct(benchmarkReturn(last, result.params.initialCapital)),
+          finish: finishAgainstHold(last, result.params.initialCapital),
+        }
+      : null;
   // The maximum drawdown's dates and values, from the curve both figures plot.
   const drop = useMemo(() => (result ? maxDrawdownFromCurve(result.equity) : null), [result]);
 
@@ -224,54 +292,80 @@ export default function Home() {
       <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-b border-rule-strong py-3">
         <p className="flex flex-wrap items-baseline gap-x-2.5">
           <span className="text-lg font-bold tracking-tight">AlphaForge</span>
-          <span className="text-sm text-ink-2">Backtest notebook</span>
+          <span className="hidden text-sm text-ink-2 sm:inline">Backtest notebook</span>
         </p>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <ModeBadge mode={mode} />
-          <a href={SOURCE_URL} className="inline-block py-1 text-sm text-ink-2 underline hover:text-ink">
+          {/* On a phone the header is one row, the name and the badge: the hero needs the
+              room, and the footer carries the source link and the credit. */}
+          <a href={SOURCE_URL} className="hidden py-1 text-sm text-ink-2 underline hover:text-ink sm:inline-block">
             View Source
+          </a>
+          <a href={AUTHOR_URL} className="hidden py-1 text-sm text-ink-2 underline hover:text-ink sm:inline-block">
+            Built by Rohan Khiani
           </a>
         </div>
       </header>
 
       <div className="indent">
-        {/* The point first, in words. Only what the response just said. */}
-        <section className={`mt-5 ${copy.heroSpace}`} aria-live="polite" data-testid="result">
-          {made && held && last && result ? (
-            <div className="settled">
-              {/* Each sentence stays whole where it can: a phone breaks between them. */}
-              <h1 className="text-[1.6875rem] leading-[1.18] font-semibold tracking-tight md:text-[2.75rem]">
-                <span className="inline-block">
-                  {made.verb === "made" ? "Made" : made.verb === "lost" ? "Lost" : "Returned"}{" "}
-                  <span className="text-plot">{made.pct}</span>.
-                </span>{" "}
-                <span className="inline-block">
-                  Buy and hold {held.verb} <span>{held.pct}</span>.
-                </span>
-              </h1>
-              <p className="mt-2.5 max-w-[78ch] text-base leading-snug md:text-[1.0625rem]" data-testid="result-detail">
-                {STRATEGIES.find((s) => s.id === result.params.strategy)?.name} on the synthetic {result.params.symbol}{" "}
-                feed, ${result.params.initialCapital.toLocaleString("en-US")} from{" "}
-                <span className="whitespace-nowrap">{result.params.startDate}</span> to{" "}
-                <span className="whitespace-nowrap">{result.params.endDate}</span>:{" "}
-                <span className="pen-mark">{gapPhrase(last, result.params.initialCapital)}</span>. After{" "}
-                {+(result.params.commission * 100).toFixed(4)}% commission and{" "}
-                {(result.params.slippage * 100).toFixed(2)}% slippage per side, with fills{" "}
-                {FILLS.find((f) => f.id === result.params.fill)?.caption}.{" "}
-                <span className="inline-block">Synthetic prices, not market data.</span>
-              </p>
-            </div>
-          ) : (
-            <>
-              <h1 className="text-[1.6875rem] leading-[1.18] font-semibold tracking-tight md:text-[2.75rem]">
-                {copy.noResult}
-              </h1>
-              {copy.noResultDetail && (
-                <p className="mt-2.5 max-w-[78ch] text-base leading-snug md:text-[1.0625rem]">{copy.noResultDetail}</p>
-              )}
-            </>
-          )}
-        </section>
+        {/* The question the tool answers, then its answer for this run. The question
+            is the page's own and holds in every mode; the answer is only what the
+            response just said. Fig. 1 follows at once, with the run's particulars
+            as its source line. */}
+        <div className="hero">
+          <div>
+            <h1 className="hero-title rise" style={enter(0, 14)}>
+              Would this trading idea have beaten just holding?
+            </h1>
+            <p className="hero-lede rise" style={enter(100, 8)}>
+              AlphaForge runs it day by day and charges every trade its costs.
+            </p>
+          </div>
+
+          <section className={copy.heroSpace} aria-live="polite" data-testid="result">
+            {answer ? (
+              <div className={intro ? undefined : "settled"}>
+                <dl className="scores">
+                  <div>
+                    <dt className="score-label">
+                      <span aria-hidden="true" className="key key-strategy" />
+                      <span>
+                        {answer.strategyName}, <span className="whitespace-nowrap">after costs</span>
+                      </span>
+                    </dt>
+                    <dd className="score-value text-plot">
+                      <SettleNumber text={answer.made} play={intro} at={0} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="score-label">
+                      <span aria-hidden="true" className="key key-hold" />
+                      <span>
+                        Buy and hold, <span className="whitespace-nowrap">no costs</span>
+                      </span>
+                    </dt>
+                    <dd className="score-value">
+                      <SettleNumber text={answer.held} play={intro} at={90} />
+                    </dd>
+                  </div>
+                </dl>
+                <p
+                  className={intro ? "answer rise" : "answer"}
+                  style={intro ? enter(300, 6) : undefined}
+                  data-testid="answer"
+                >
+                  {ANSWER[answer.finish]}
+                </p>
+              </div>
+            ) : (
+              <>
+                <p className="hero-status">{copy.noResult}</p>
+                {copy.noResultDetail && <p className="hero-status-detail">{copy.noResultDetail}</p>}
+              </>
+            )}
+          </section>
+
+        </div>
 
         {result?.note && (
           <p className="notice" data-testid="strategy-note">
@@ -293,47 +387,110 @@ export default function Home() {
           </p>
         )}
 
-        {(mode === "recorded" || mode === "offline") && (
-          <p className="notice" data-testid="offline-notice">
-            {mode === "recorded" ? (
-              <>
-                {NO_ENGINE
-                  ? "This hosted demo has no engine behind it. It shows a "
-                  : "The engine API is unreachable. This page shows a "}
-                <strong className="font-semibold">recorded snapshot</strong> of the real engine&apos;s output for
-                exactly this configuration, recorded <span className="whitespace-nowrap">{result?.recordedOn}</span> by{" "}
-                <code>scripts/record_engine_snapshot.py</code> on the API&apos;s synthetic {symbol} feed. Change any
-                setting and there is no recording —{" "}
-                {NO_ENGINE ? (
-                  <>
-                    to compute other runs, clone the repo and run <code>docker compose up --build</code>.
-                  </>
-                ) : (
-                  <>
-                    start the API (<code>make api</code>) for live runs.
-                  </>
-                )}
-              </>
-            ) : NO_ENGINE ? (
-              <>
-                This hosted demo has no engine behind it, only its recordings of the default settings, one per
-                strategy, so this configuration has no result — nothing is simulated in the browser. To compute it,
-                clone the repo and run <code>docker compose up --build</code>.
-              </>
-            ) : (
-              <>
-                The engine API is unreachable and this configuration has no recorded snapshot, so there are no
-                results — nothing is simulated in the browser. Start the API (<code>make api</code>) to run it.
-              </>
-            )}
-          </p>
+        {mode === "offline" && (
+          <div className="notice" data-testid="offline-notice">
+            <p>
+              {NO_ENGINE ? (
+                <>
+                  This hosted demo has no engine behind it, only its recordings of the default settings, one per
+                  strategy, so this configuration has no result — nothing is simulated in the browser. To compute
+                  it, clone the repo and run <code>docker compose up --build</code>.
+                </>
+              ) : (
+                <>
+                  The engine API is unreachable and this configuration has no recorded snapshot, so there are no
+                  results — nothing is simulated in the browser. Start the API (<code>make api</code>) to run it.
+                </>
+              )}
+            </p>
+            {/* Keeps the strategy: there is a recording of each at these settings. */}
+            <button
+              type="button"
+              className="button mt-2"
+              onClick={() => {
+                setSymbol(RECORDED.symbol);
+                setStartDate(RECORDED.startDate);
+                setEndDate(RECORDED.endDate);
+                setCapital(RECORDED.capital);
+                setCommission(RECORDED.commission);
+                setFill(RECORDED.fill);
+              }}
+            >
+              Back to the recorded settings
+            </button>
+          </div>
         )}
 
-        <Entry
-          label="Fig. 1"
-          title="Equity, strategy against buy and hold"
-          caption={
+        {/* Fig. 1 sits straight under the answer, whose two figures are its key (the
+            same blue and black lines). Its title opens the caption, as in a paper, so
+            the plot starts high; the reference still hangs in the margin. */}
+        <section className="entry" aria-labelledby="fig-1-title">
+          <span aria-hidden="true" className="entry-label hidden text-base font-semibold text-ink md:inline">
+            Fig. 1
+          </span>
+          <EquityChart
+            data={result?.equity ?? []}
+            mark={drop}
+            gapLabel={gapLabel}
+            emptyMessage={copy.figureEmpty}
+            reveal={intro}
+          />
+          {/* The source line, where a chart's provenance goes: what the prices are, the
+              run's particulars, and for a recording what that means. Visible on the
+              first screen at every width; the hero above names no ticker to qualify. */}
+          <div className={`source-line ${copy.detailSpace}`}>
+            {answer && (
+              <div className={intro ? "fade-in" : undefined} style={intro ? enter(380) : undefined}>
+                <p className="source-context" data-testid="result-detail">
+                  <strong className="font-semibold text-ink">
+                    Synthetic prices, not {answer.params.symbol} market data.
+                  </strong>{" "}
+                  ${answer.params.initialCapital.toLocaleString("en-US")} from{" "}
+                  <span className="whitespace-nowrap">{answer.params.startDate}</span> to{" "}
+                  <span className="whitespace-nowrap">{answer.params.endDate}</span>, with{" "}
+                  {+(answer.params.commission * 100).toFixed(4)}% commission and{" "}
+                  {(answer.params.slippage * 100).toFixed(2)}% slippage per side and fills{" "}
+                  {FILLS.find((f) => f.id === answer.params.fill)?.caption}.
+                </p>
+                {mode === "recorded" && (
+                  // The badge says "Recorded snapshot"; this line says what that means, and
+                  // the whole account (script, date, how to run the engine) is one click away.
+                  <details className="about" data-testid="offline-notice">
+                    <summary>
+                      {NO_ENGINE
+                        ? "Recorded output of the real engine for exactly these settings, not a live run."
+                        : "Recorded output of the real engine for exactly these settings: the engine API is unreachable."}{" "}
+                      <span className="about-toggle">How this demo works</span>
+                    </summary>
+                    <p className="about-body">
+                      {NO_ENGINE
+                        ? "This hosted demo has no engine behind it. It shows a "
+                        : "The engine API is unreachable. This page shows a "}
+                      <strong className="font-semibold">recorded snapshot</strong> of the real engine&apos;s output
+                      for exactly this configuration, recorded{" "}
+                      <span className="whitespace-nowrap">{result?.recordedOn}</span> by{" "}
+                      <code>scripts/record_engine_snapshot.py</code> on the API&apos;s synthetic{" "}
+                      {answer.params.symbol} feed. Change any setting and there is no recording —{" "}
+                      {NO_ENGINE ? (
+                        <>
+                          to compute other runs, clone the repo and run <code>docker compose up --build</code>.
+                        </>
+                      ) : (
+                        <>
+                          start the API (<code>make api</code>) for live runs.
+                        </>
+                      )}
+                    </p>
+                  </details>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="caption mt-3">
             <p>
+              <span id="fig-1-title" className="font-semibold text-ink">
+                Fig. 1. Equity, strategy against buy and hold.
+              </span>{" "}
               Blue: the strategy, net of its costs. Thin line: buy and hold on the same prices from the same capital,
               charged no costs. Red:{" "}
               {drop && (
@@ -347,10 +504,8 @@ export default function Home() {
               )}
               the gap at the last bar.
             </p>
-          }
-        >
-          <EquityChart data={result?.equity ?? []} mark={drop} gapLabel={gapLabel} emptyMessage={copy.figureEmpty} />
-        </Entry>
+          </div>
+        </section>
 
         <Entry label="Setup" title="Backtest configuration">
           {/* Six fields to a row only from 1180px. Narrower, the capital read
@@ -512,10 +667,42 @@ export default function Home() {
             · {/* From the same total map as the badge (MODE_COPY). */}
             <span data-testid="mode-footer">{copy.footer(result?.recordedOn)}</span>
           </p>
-          <p>v0.1.0</p>
+          <p>
+            <a href={AUTHOR_URL} className="inline-block underline hover:text-ink">
+              Built by Rohan Khiani
+            </a>{" "}
+            · v0.1.0
+          </p>
         </footer>
       </div>
     </main>
+  );
+}
+
+/**
+ * A headline figure. On the page's first result its characters settle into place
+ * once, the gaps between them shrinking as they go: only the real value is ever on
+ * screen, never a count through values nobody computed. Screen readers get the
+ * value whole. Any later result shows it plain (its block fades in instead).
+ */
+function SettleNumber({ text, play, at }: { text: string; play: boolean; at: number }) {
+  if (!play) return <>{text}</>;
+  const chars = [...text];
+  return (
+    <>
+      <span className="sr-only">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((ch, i) => (
+          <span
+            key={i}
+            className="settle-char"
+            style={{ animationDelay: `${at + Math.round(150 * (1 - (1 - i / chars.length) ** 2))}ms` }}
+          >
+            {ch}
+          </span>
+        ))}
+      </span>
+    </>
   );
 }
 

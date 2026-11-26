@@ -47,6 +47,16 @@ test("the page's source still declares its recorded settings and strategies", ()
   assert.ok(strategyIds.length >= 4, `strategies found: ${strategyIds.join(", ")}`);
 });
 
+test("the form opens on the recorded settings (its useState literals equal RECORDED)", () => {
+  const opens = (pattern) => page.match(pattern)?.[1];
+  assert.equal(opens(/\[symbol, setSymbol\] = useState\("([^"]+)"\)/), RECORDED.symbol);
+  assert.equal(opens(/\[startDate, setStartDate\] = useState\("([^"]+)"\)/), RECORDED.startDate);
+  assert.equal(opens(/\[endDate, setEndDate\] = useState\("([^"]+)"\)/), RECORDED.endDate);
+  assert.equal(Number(opens(/\[capital, setCapital\] = useState\(([\d_]+)\)/)?.replaceAll("_", "")), RECORDED.initialCapital);
+  assert.equal(Number(opens(/\[commission, setCommission\] = useState\(([\d.]+)\)/)) / 100, RECORDED.commission);
+  assert.equal(opens(/\[fill, setFill\] = useState<Fill>\("([^"]+)"\)/), RECORDED.fill);
+});
+
 test('"one per strategy": every strategy in the form has a recording', () => {
   for (const id of strategyIds) assert.ok(existsSync(new URL(`${id}.json`, SNAPSHOTS)), `${id}.json`);
   assert.equal(snapshots.length, strategyIds.length);

@@ -142,7 +142,11 @@ const SOURCE_URL = "https://github.com/ROROK20/AlphaForge";
 const AUTHOR_URL = "https://rohankhiani.vercel.app/work";
 
 // The settings every recording in public/engine-snapshot/ was made with, one
-// recording per strategy (scripts/record_engine_snapshot.py).
+// recording per strategy (scripts/record_engine_snapshot.py): what "Back to the
+// recorded settings" restores. The form opens on the same values, written as
+// literals in its useState calls, which tests/test_engine_snapshot.py checks
+// against the recorder; lib/recordings.test.mjs checks those literals, this
+// object and every recording against each other.
 const RECORDED = {
   symbol: "AAPL",
   startDate: "2020-01-01",
@@ -180,13 +184,13 @@ const cents = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function Home() {
-  const [symbol, setSymbol] = useState(RECORDED.symbol);
+  const [symbol, setSymbol] = useState("AAPL");
   const [strategy, setStrategy] = useState<Strategy>("sma_crossover");
-  const [startDate, setStartDate] = useState(RECORDED.startDate);
-  const [endDate, setEndDate] = useState(RECORDED.endDate);
-  const [capital, setCapital] = useState(RECORDED.capital);
-  const [commission, setCommission] = useState(RECORDED.commission);
-  const [fill, setFill] = useState<Fill>(RECORDED.fill);
+  const [startDate, setStartDate] = useState("2020-01-01");
+  const [endDate, setEndDate] = useState("2024-01-01");
+  const [capital, setCapital] = useState(100_000);
+  const [commission, setCommission] = useState(0.1);
+  const [fill, setFill] = useState<Fill>("close");
 
   // No result until the engine (or its recorded snapshot) answers. The
   // prerendered HTML is therefore the "Connecting…" state with empty metrics,

@@ -3,7 +3,7 @@
 import { useMemo, useState, useEffect, type CSSProperties, type ReactNode } from "react";
 import type { BacktestParams, BacktestResult, Fill, Strategy } from "@/lib/types";
 import { API_URL, ApiRejected, loadRecordedSnapshot, runRealBacktest } from "@/lib/api";
-import { type DataMode, modeTitle, recordedBecause } from "@/lib/modes";
+import { type DataMode, modeBadge, modeTitle, recordedBecause } from "@/lib/modes";
 import { benchmarkReturn, finishAgainstHold, maxDrawdownFromCurve, signedPct } from "@/lib/reading";
 import Entry from "@/components/Entry";
 import StatsTable from "@/components/StatsTable";
@@ -11,8 +11,8 @@ import EquityChart from "@/components/EquityChart";
 import DrawdownChart from "@/components/DrawdownChart";
 import TradesTable from "@/components/TradesTable";
 
+// Each badge's words are modeBadge() in lib/modes.ts, a total map like this one.
 interface ModeCopy {
-  badge: string;
   /** The small square beside the badge: solid only when an engine just answered. */
   markClass: string;
   badgeClass: string;
@@ -50,20 +50,21 @@ const DETAIL_RECORDED = "min-h-[8.125rem] md:min-h-[5.5rem] lg:min-h-[4.25rem]";
 // A TOTAL map over DataMode: adding a mode without its copy is a type error.
 // Each badge's tooltip is modeTitle() in lib/modes.ts, the same kind of map.
 const MODE_COPY: Record<DataMode, ModeCopy> = {
+  // The hosted demo never connects to an engine: it loads a recording, if there is one.
   loading: {
-    badge: "Connecting…",
     markClass: "border-rule-strong",
     badgeClass: "text-ink-2",
-    footer: () => "Connecting to the AlphaForge engine…",
-    noResult: "Connecting to the AlphaForge engine.",
-    noResultDetail: "No figures appear until the engine, or its recording of this exact configuration, answers.",
+    footer: () => (NO_ENGINE ? "Loading the engine's recorded output…" : "Connecting to the AlphaForge engine…"),
+    noResult: NO_ENGINE ? "Loading the engine's recorded output." : "Connecting to the AlphaForge engine.",
+    noResultDetail: NO_ENGINE
+      ? "Figures appear only if this exact configuration was recorded."
+      : "No figures appear until the engine, or its recording of this exact configuration, answers.",
     heroSpace: ANSWER_HEIGHT,
     detailSpace: NO_ENGINE ? DETAIL_RECORDED : DETAIL_LIVE,
-    figureEmpty: "Waiting for the engine…",
-    tradesEmpty: "Waiting for the engine…",
+    figureEmpty: NO_ENGINE ? "Loading the recording…" : "Waiting for the engine…",
+    tradesEmpty: NO_ENGINE ? "Loading the recording…" : "Waiting for the engine…",
   },
   live: {
-    badge: "Live engine",
     markClass: "border-plot bg-plot",
     badgeClass: "text-ink",
     footer: () => "Live results from the AlphaForge engine",
@@ -74,7 +75,6 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
     tradesEmpty: "This run made no trades.",
   },
   recorded: {
-    badge: "Recorded snapshot",
     markClass: "border-ink",
     badgeClass: "text-ink",
     footer: (on) => (
@@ -90,7 +90,6 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
     tradesEmpty: "This run made no trades.",
   },
   rejected: {
-    badge: "Request rejected",
     markClass: "border-pen bg-pen",
     badgeClass: "text-pen",
     footer: () => "The engine rejected this request — no results",
@@ -100,16 +99,21 @@ const MODE_COPY: Record<DataMode, ModeCopy> = {
     figureEmpty: "No result to plot.",
     tradesEmpty: "No results — the engine rejected this request.",
   },
+  // Hosted, nothing is offline: there is no engine, and this configuration was not recorded.
   offline: {
-    badge: "Engine offline",
     markClass: "border-ink-3",
     badgeClass: "text-ink-2",
-    footer: () => "Engine offline — no results (nothing is simulated in the browser)",
+    footer: () =>
+      NO_ENGINE
+        ? "Not recorded — no results (nothing is simulated in the browser)"
+        : "Engine offline — no results (nothing is simulated in the browser)",
     noResult: "No result for this configuration.",
     heroSpace: "",
     detailSpace: "",
     figureEmpty: "No result to plot.",
-    tradesEmpty: "No results — the engine API is offline and this configuration was not recorded.",
+    tradesEmpty: NO_ENGINE
+      ? "No results — this hosted demo has no engine and this configuration was not recorded."
+      : "No results — the engine API is offline and this configuration was not recorded.",
   },
 };
 
@@ -715,7 +719,7 @@ function ModeBadge({ mode }: { mode: DataMode }) {
       data-testid="mode-badge"
     >
       <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 border-[1.5px] ${copy.markClass}`} />
-      {copy.badge}
+      {modeBadge(mode, NO_ENGINE)}
     </span>
   );
 }

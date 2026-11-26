@@ -89,7 +89,7 @@ const fmtPct = (n) => `${(n * 100).toFixed(2)}%`; // mirrors frontend page.tsx
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 const dollars = (text) => Number(String(text).replace(/[^0-9.-]/g, ""));
 // Every string a settled (non-loading) mode can show; none may be prerendered.
-const SETTLED_COPY = ["Live engine", "Recorded snapshot", "Engine offline", "Request rejected", "Demo data", "backend offline"];
+const SETTLED_COPY = ["Live engine", "Recorded snapshot", "Engine offline", "Not recorded", "Request rejected", "Demo data", "backend offline"];
 
 /** Trade-log net P&L (sum of the "Net P&L $" column) vs Final Equity - capital. */
 async function uiReconciliation(page) {
